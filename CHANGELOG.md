@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.19
+
+- Update PoB Redux from v0.8.12 to [v0.8.17](https://github.com/pobredux/pob-redux/releases/tag/v0.8.17).
+
 ## 1.3.18
 
 - Update PoB Redux from v0.8.9 to [v0.8.12](https://github.com/pobredux/pob-redux/releases/tag/v0.8.12).
