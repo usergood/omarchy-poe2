@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.25
+
+- Update PoB Redux from v0.9.2 to [v0.9.7](https://github.com/pobredux/pob-redux/releases/tag/v0.9.7).
+
 ## 1.3.24
 
 - Update Scalpel from v1.0.7 to [v1.0.8](https://github.com/scalpelpoe/scalpel/releases/tag/v1.0.8).
