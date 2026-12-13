@@ -27,6 +27,9 @@ Panel {
     readonly property bool repairRequired: snapshot.profile === "needs_repair" && snapshot.configured === true
     readonly property bool scalpelAvailable: !!snapshot.scalpel && snapshot.scalpel.available === true
     readonly property bool scalpelNeedsSetup: scalpelAvailable && snapshot.scalpel.setup !== "ready"
+    readonly property string scalpelChannel: prefs.scalpel_channel === "beta" ? "beta" : "stable"
+    readonly property string scalpelComponent: scalpelChannel === "beta" ? "scalpel_beta" : "scalpel"
+    readonly property bool displaysMisaligned: snapshot.display_alignment?.aligned === false
     readonly property bool canChange: initialized && snapshot.game_installed && !busy && !gameRunning && !steamRunning
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
@@ -63,7 +66,8 @@ Panel {
     }
     function option(name, value) { run(["configure", "--" + name, value]) }
     function compareReleaseTags(left, right) {
-        const pattern = /^v?(\d+)\.(\d+)\.(\d+)([a-z]?)$/
+        const pattern = /^v?(\d+)\.(\d+)\.(\d+)([a-z]?)(?:-(alpha|beta|rc)\.?(\d+)?)?$/
+        const order = { alpha: 0, beta: 1, rc: 2 }
         const a = pattern.exec(left)
         const b = pattern.exec(right)
         if (!a || !b) return NaN
@@ -71,7 +75,15 @@ Panel {
             const difference = Number(a[i]) - Number(b[i])
             if (difference !== 0) return difference
         }
-        return a[4].localeCompare(b[4])
+        const suffixDiff = a[4].localeCompare(b[4])
+        if (suffixDiff !== 0) return suffixDiff
+        const aStable = a[5] ? 0 : 1
+        const bStable = b[5] ? 0 : 1
+        if (aStable !== bStable) return aStable - bStable
+        if (!a[5]) return 0
+        const stageDiff = order[a[5]] - order[b[5]]
+        if (stageDiff !== 0) return stageDiff
+        return Number(a[6] || 0) - Number(b[6] || 0)
     }
     function releaseAction(component, installed, label) {
         if (!installed) return strings.t("installTool").arg(label)
@@ -360,7 +372,7 @@ Panel {
                                     id: scalpelBadge
                                     text: strings.t(!root.initialized ? "checkingStatus" : root.scalpelRunning ? "running" : !root.scalpelAvailable ? "notInstalled" : root.scalpelNeedsSetup ? "setupNeeded" : "notRunning")
                                     active: root.scalpelRunning
-                                    warning: root.scalpelNeedsSetup && !root.scalpelRunning
+                                    warning: (root.scalpelNeedsSetup && !root.scalpelRunning) || root.displaysMisaligned
                                 }
                             }
                             Caption {
@@ -373,6 +385,21 @@ Panel {
                                 text: strings.t("scalpelSetup_" + (root.snapshot.scalpel ? root.snapshot.scalpel.setup : "unknown"))
                                 font.pixelSize: Commons.Style.font.bodySmall
                                 color: Commons.Color.urgent
+                            }
+                            PlainText {
+                                width: parent.width
+                                visible: root.displaysMisaligned
+                                text: strings.t("scalpelDisplayWarning")
+                                font.pixelSize: Commons.Style.font.bodySmall
+                                color: Commons.Color.urgent
+                            }
+                            ActionButton {
+                                width: parent.width
+                                visible: root.displaysMisaligned
+                                text: strings.t("alignDisplays")
+                                bordered: true
+                                enabled: root.initialized && !root.busy && root.snapshot.display_alignment?.can_align === true
+                                onClicked: root.run(["align-displays"])
                             }
                             Caption {
                                 width: parent.width
@@ -530,12 +557,38 @@ Panel {
                             width: parent.width
                             id: scalpelCard
                             CardTitle { text: "Scalpel" }
-                            Caption { width: parent.width; text: strings.t("scalpelVersion").arg(root.snapshot.scalpel ? String(root.snapshot.scalpel.version || strings.t("notInstalled")) : strings.t("notInstalled")) }
-                            Caption { width: parent.width; text: root.checkedVersion("scalpel") }
+                            Row {
+                                width: parent.width
+                                spacing: Commons.Style.space(6)
+                                Repeater {
+                                    model: ["stable", "beta"]
+                                    ActionButton {
+                                        required property string modelData
+                                        width: (parent.width - Commons.Style.space(6)) / 2
+                                        text: strings.t("scalpelChannel_" + modelData)
+                                        selected: root.scalpelChannel === modelData
+                                        enabled: root.initialized && !root.busy
+                                        bordered: true
+                                        onClicked: if (root.scalpelChannel !== modelData) root.option("scalpel-channel", modelData)
+                                    }
+                                }
+                            }
+                            Caption {
+                                width: parent.width
+                                visible: root.scalpelChannel === "beta"
+                                text: strings.t("scalpelBetaHint")
+                            }
+                            Caption {
+                                width: parent.width
+                                text: root.snapshot.scalpel?.installed_version
+                                    ? strings.t("scalpelChannelPending").arg(String(root.snapshot.scalpel.installed_version)).arg(String(root.snapshot.pinned_versions?.[root.scalpelComponent] || "…"))
+                                    : strings.t("scalpelVersion").arg(root.snapshot.scalpel ? String(root.snapshot.scalpel.version || strings.t("notInstalled")) : strings.t("notInstalled"))
+                            }
+                            Caption { width: parent.width; text: root.checkedVersion(root.scalpelComponent) }
                             ActionButton {
                                 width: parent.width
                                 id: scalpelInstallButton
-                                text: root.releaseAction("scalpel", root.snapshot.scalpel?.source === "managed" && root.scalpelAvailable ? root.snapshot.scalpel.version : "", "Scalpel AppImage")
+                                text: root.releaseAction(root.scalpelComponent, root.snapshot.scalpel?.source === "managed" ? (root.scalpelAvailable ? root.snapshot.scalpel.version : (root.snapshot.scalpel.installed_version || "")) : "", "Scalpel AppImage")
                                 enabled: root.initialized && !root.busy && !root.scalpelRunning
                                 bordered: true
                                 onClicked: root.run(["install-scalpel"])

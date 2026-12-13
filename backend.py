@@ -20,13 +20,14 @@ def run(argv=None):
     sub = parser.add_subparsers(dest='action', required=True)
     for name in ['status', 'original', 'fsr4', 'repair', 'install-optiscaler', 'rollback', 'check-updates',
                  'install-scalpel', 'install-pob-redux', 'launch', 'launch-scalpel', 'launch-pob-redux',
-                 'trade', 'exit-steam', 'install-game', 'recover', 'reset-setup']:
+                 'align-displays', 'trade', 'exit-steam', 'install-game', 'recover', 'reset-setup']:
         sub.add_parser(name)
     config = sub.add_parser('configure')
     config.add_argument('--quality', choices=['Quality', 'Balanced', 'Performance'])
     config.add_argument('--menu-key')
     config.add_argument('--steam-root')
     config.add_argument('--account')
+    config.add_argument('--scalpel-channel', choices=['stable', 'beta'])
     for name in ['watermark', 'diagnostics', 'auto-scalpel']:
         config.add_argument('--' + name, choices=['on', 'off'])
     args = parser.parse_args(argv)
@@ -81,6 +82,8 @@ def run(argv=None):
             message = manager.launch_scalpel(focus=True)
         elif action == 'launch-pob-redux':
             message = manager.launch_pob_redux()
+        elif action == 'align-displays':
+            message = manager.align_displays()
         elif action == 'exit-steam':
             if 'game' in steam.processes():
                 raise AddonError('Exit PoE 2 before asking Steam to shut down.')

@@ -2,10 +2,12 @@ import configparser
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+import backend
 from poe2 import optiscaler, releases, steam
 from poe2.manager import Manager
 from poe2.storage import AddonError, Store, atomic, digest, json_bytes, load
@@ -474,6 +476,171 @@ class ScalpelTests(Fixture):
         self.assertFalse((self.home / '.config/scalpel/config.json').exists())
 
 
+class ScalpelBetaTests(Fixture):
+    def test_scalpel_channel_switches_pin_without_requiring_steam_closed(self):
+        stable_bytes = b'scalpel stable' * 128
+        beta_bytes = b'scalpel beta' * 128
+        stable_pin = dict(releases.PINS['scalpel'], tag='v1.0.8', size=len(stable_bytes), sha256=digest(stable_bytes))
+        beta_pin = dict(releases.PINS['scalpel_beta'], tag='v1.0.9-rc1', size=len(beta_bytes), sha256=digest(beta_bytes))
+        app = self.data / 'apps/Scalpel.AppImage'
+        atomic(app, stable_bytes, executable=True)
+
+        def fetch(url, limit, destination):
+            self.assertEqual(url, 'https://github.com/scalpelpoe/scalpel/releases/download/v1.0.9-rc1/Scalpel.AppImage')
+            destination.write_bytes(beta_bytes)
+            return len(beta_bytes)
+
+        with patch.dict(releases.PINS, scalpel=stable_pin, scalpel_beta=beta_pin), \
+                patch('poe2.manager.platform.machine', return_value='x86_64'):
+            self.assertTrue(self.manager.scalpel()['available'])
+            self.assertEqual(self.manager.scalpel()['version'], 'v1.0.8')
+            with patch('poe2.steam.processes', return_value=['steam']):
+                status = self.manager.configure({'scalpel_channel': 'beta'})
+            self.assertEqual(status['preferences']['scalpel_channel'], 'beta')
+            self.assertFalse(status['scalpel']['available'])
+            self.assertEqual(status['scalpel']['installed_version'], 'v1.0.8')
+            with self.assertRaisesRegex(AddonError, 'Reinstall'):
+                self.manager.launch_scalpel(focus=True)
+            with self.assertRaisesRegex(AddonError, 'stable or beta'):
+                self.manager.configure({'scalpel_channel': 'nightly'})
+            with patch.object(releases, 'fetch', side_effect=fetch):
+                installed = self.manager.install_scalpel()
+            self.assertTrue(installed['scalpel']['available'])
+            self.assertEqual(installed['scalpel']['version'], 'v1.0.9-rc1')
+            self.assertEqual(app.read_bytes(), beta_bytes)
+
+
+class DisplayAlignmentTests(Fixture):
+    def mock_which(self, *, layout=True, hyprctl=True):
+        def _which(name):
+            if name == 'hyprctl':
+                return '/usr/bin/hyprctl' if hyprctl else None
+            if name == 'omarchy-hyprland-monitor-layout':
+                return '/usr/bin/omarchy-hyprland-monitor-layout' if layout else None
+            return None
+        return _which
+
+    def test_aligned_monitors_report_no_warning_and_noop(self):
+        monitors = [
+            {'name': 'DP-2', 'x': 0, 'y': 0, 'disabled': False, 'mirrorOf': 'none'},
+            {'name': 'DP-3', 'x': 2560, 'y': 0, 'disabled': False, 'mirrorOf': 'none'},
+        ]
+        completed = subprocess.CompletedProcess(['hyprctl', '-j', 'monitors'], 0, stdout=json.dumps(monitors), stderr='')
+        with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'sig'}), \
+                patch('poe2.manager.shutil.which', side_effect=self.mock_which()), \
+                patch('poe2.manager.subprocess.run', return_value=completed) as run_cmd:
+            status = self.manager.status()
+            self.assertTrue(status['display_alignment']['supported'])
+            self.assertTrue(status['display_alignment']['aligned'])
+            self.assertEqual(status['display_alignment']['origin'], [0, 0])
+            self.assertFalse(any('non-zero origin' in w for w in status['warnings']))
+            message = self.manager.align_displays()
+            self.assertIn('already aligned', message)
+            self.assertTrue(all(call.args[0][0] == '/usr/bin/hyprctl' for call in run_cmd.call_args_list))
+
+    def test_misaligned_negative_x_origin_orders_right_shift_descending_x(self):
+        monitors = [
+            {'name': 'DP-2', 'x': -742, 'y': 0, 'disabled': False, 'mirrorOf': 'none'},
+            {'name': 'DP-3', 'x': 1818, 'y': 0, 'disabled': False, 'mirrorOf': 'none'},
+            {'name': 'HDMI-A-1', 'x': -2000, 'y': 0, 'disabled': True, 'mirrorOf': 'none'},
+            {'name': 'DP-1', 'x': -742, 'y': 0, 'disabled': False, 'mirrorOf': 'DP-2'},
+        ]
+        query = subprocess.CompletedProcess(['hyprctl', '-j', 'monitors'], 0, stdout=json.dumps(monitors), stderr='')
+        applied = subprocess.CompletedProcess(['omarchy-hyprland-monitor-layout'], 0, stdout='', stderr='')
+        with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'sig'}), \
+                patch('poe2.manager.shutil.which', side_effect=self.mock_which()), \
+                patch('poe2.manager.subprocess.run', side_effect=[query, query, applied, query, applied]) as run_cmd:
+            status = self.manager.status()
+            alignment = status['display_alignment']
+            self.assertTrue(alignment['supported'])
+            self.assertFalse(alignment['aligned'])
+            self.assertTrue(alignment['can_align'])
+            self.assertEqual(alignment['origin'], [-742, 0])
+            self.assertEqual([(m['name'], m['target_x'], m['target_y']) for m in alignment['monitors']],
+                             [('DP-3', 2560, 0), ('DP-2', 0, 0)])
+            self.assertTrue(any('non-zero origin' in w for w in status['warnings']))
+            # Status must never invoke the layout command.
+            self.assertEqual(run_cmd.call_count, 1)
+
+            message = self.manager.align_displays()
+            self.assertIn('Aligned Hyprland displays', message)
+            self.assertNotIn('Restart Scalpel', message)
+            self.assertEqual(run_cmd.call_args_list[2].args[0],
+                             ['/usr/bin/omarchy-hyprland-monitor-layout', 'DP-3=2560x0', 'DP-2=0x0'])
+            self.assertNotIn('shell', run_cmd.call_args_list[2].kwargs)
+
+            with patch('poe2.steam.processes', return_value=['scalpel']):
+                running_message = self.manager.align_displays()
+            self.assertIn('Restart Scalpel', running_message)
+
+    def test_positive_x_and_vertical_origins_order_moves_without_overlap(self):
+        cases = [
+            (
+                [{'name': 'DP-3', 'x': 2760, 'y': 0}, {'name': 'DP-2', 'x': 200, 'y': 0}],
+                [('DP-2', 0, 0), ('DP-3', 2560, 0)],
+            ),
+            (
+                [{'name': 'DP-1', 'x': 0, 'y': -1080}, {'name': 'DP-2', 'x': 0, 'y': 0}],
+                [('DP-2', 0, 1080), ('DP-1', 0, 0)],
+            ),
+            (
+                [{'name': 'DP-2', 'x': 0, 'y': 1280}, {'name': 'DP-1', 'x': 0, 'y': 200}],
+                [('DP-1', 0, 0), ('DP-2', 0, 1080)],
+            ),
+        ]
+        for monitors, expected in cases:
+            with self.subTest(expected=expected):
+                query = subprocess.CompletedProcess(['hyprctl', '-j', 'monitors'], 0, stdout=json.dumps(monitors), stderr='')
+                with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'sig'}), \
+                        patch('poe2.manager.shutil.which', side_effect=self.mock_which()), \
+                        patch('poe2.manager.subprocess.run', return_value=query):
+                    alignment = self.manager.display_alignment()
+                self.assertFalse(alignment['aligned'])
+                self.assertEqual([(m['name'], m['target_x'], m['target_y']) for m in alignment['monitors']], expected)
+
+    def test_display_alignment_errors_are_handled_cleanly(self):
+        with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': ''}):
+            status = self.manager.status()
+            self.assertFalse(status['display_alignment']['supported'])
+            self.assertTrue(status['display_alignment']['aligned'])
+            with self.assertRaisesRegex(AddonError, 'Hyprland is not active'):
+                self.manager.align_displays()
+
+        monitors = [{'name': 'DP-2', 'x': -742, 'y': 0}, {'name': 'DP-3', 'x': 1818, 'y': 0}]
+        query = subprocess.CompletedProcess(['hyprctl', '-j', 'monitors'], 0, stdout=json.dumps(monitors), stderr='')
+        with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'sig'}), \
+                patch('poe2.manager.shutil.which', side_effect=self.mock_which(layout=False)), \
+                patch('poe2.manager.subprocess.run', return_value=query):
+            self.assertFalse(self.manager.display_alignment()['can_align'])
+            with self.assertRaisesRegex(AddonError, 'omarchy-hyprland-monitor-layout is not installed'):
+                self.manager.align_displays()
+
+        failed = subprocess.CalledProcessError(1, ['omarchy-hyprland-monitor-layout'])
+        with patch.dict(os.environ, {'HYPRLAND_INSTANCE_SIGNATURE': 'sig'}), \
+                patch('poe2.manager.shutil.which', side_effect=self.mock_which()), \
+                patch('poe2.manager.subprocess.run', side_effect=[query, failed]):
+            with self.assertRaisesRegex(AddonError, 'Could not apply'):
+                self.manager.align_displays()
+
+    def test_cli_align_displays_and_scalpel_channel(self):
+        monitors = [{'name': 'DP-2', 'x': -742, 'y': 0}, {'name': 'DP-3', 'x': 1818, 'y': 0}]
+        aligned = [{'name': 'DP-2', 'x': 0, 'y': 0}, {'name': 'DP-3', 'x': 2560, 'y': 0}]
+        q1 = subprocess.CompletedProcess(['hyprctl', '-j', 'monitors'], 0, stdout=json.dumps(monitors), stderr='')
+        ok = subprocess.CompletedProcess(['omarchy-hyprland-monitor-layout'], 0, stdout='', stderr='')
+        q2 = subprocess.CompletedProcess(['hyprctl', '-j', 'monitors'], 0, stdout=json.dumps(aligned), stderr='')
+        with patch.dict(os.environ, {'POE2_ADDON_DATA': str(self.data), 'HOME': str(self.home), 'HYPRLAND_INSTANCE_SIGNATURE': 'sig'}), \
+                patch('poe2.manager.shutil.which', side_effect=self.mock_which()), \
+                patch('poe2.manager.subprocess.run', side_effect=[q1, ok, q2, q2]):
+            res = backend.run(['align-displays'])
+            self.assertTrue(res['ok'])
+            self.assertTrue(res['display_alignment']['aligned'])
+            self.assertIn('Aligned Hyprland displays', res['message'])
+
+            cfg = backend.run(['configure', '--scalpel-channel', 'beta'])
+            self.assertTrue(cfg['ok'])
+            self.assertEqual(cfg['preferences']['scalpel_channel'], 'beta')
+
+
 class NetworkTests(unittest.TestCase):
     def test_url_validation_blocks_other_repositories(self):
         for url in ['http://github.com/optiscaler/OptiScaler/releases/download/v1/a.7z','https://evil.example/a','https://github.com/other/repo/releases/download/v1/a.7z']:
@@ -486,25 +653,50 @@ class NetworkTests(unittest.TestCase):
             with self.subTest(component=component), tempfile.TemporaryDirectory() as temp:
                 pin = dict(releases.PINS[component], size=len(original), sha256=digest(original))
                 url = f"https://github.com/{repo}/releases/download/{pin['tag']}/{pin['name']}"
-                metadata = {'tag_name': 'v99.0.0', 'assets': [{
+                is_pre = component in releases.PRERELEASE_COMPONENTS
+                latest_tag = 'v99.0.0-rc1' if is_pre else 'v99.0.0'
+                metadata = {'tag_name': latest_tag, 'draft': False, 'prerelease': is_pre, 'assets': [{
                     'name': pin['name'], 'browser_download_url': url,
                     'size': len(replacement), 'digest': 'sha256:' + digest(replacement),
                 }]}
 
                 def fetch(request_url, limit, destination=None):
                     if destination is None:
-                        self.assertEqual(request_url, f'https://api.github.com/repos/{repo}/releases/latest')
-                        return json.dumps(metadata).encode()
+                        expected = (f'https://api.github.com/repos/{repo}/releases?per_page=20'
+                                    if is_pre else f'https://api.github.com/repos/{repo}/releases/latest')
+                        self.assertEqual(request_url, expected)
+                        return json.dumps([metadata] if is_pre else metadata).encode()
                     self.assertEqual(request_url, url)
                     return destination.write_bytes(replacement)
 
                 with patch.dict(releases.PINS, {component: pin}), patch.object(releases, 'fetch', side_effect=fetch) as network:
-                    self.assertEqual(releases.latest_tag(component), 'v99.0.0')
+                    self.assertEqual(releases.latest_tag(component), latest_tag)
                     network.reset_mock()
                     with self.assertRaisesRegex(AddonError, 'release pin'):
                         releases.download(component, Path(temp))
                     self.assertEqual(network.call_count, 1)
                     self.assertEqual(list(Path(temp).iterdir()), [])
+
+    def test_version_key_orders_prereleases_below_stable(self):
+        ordered = ['v1.0.8', 'v1.0.9-alpha1', 'v1.0.9-beta1', 'v1.0.9-rc1', 'v1.0.9-rc2', 'v1.0.9-rc10', 'v1.0.9', 'v1.0.9a']
+        keys = [releases.version_key(tag, allow_prerelease=True) for tag in ordered]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(len(set(keys)), len(ordered))
+        with self.assertRaises(ValueError):
+            releases.version_key('v1.0.9-rc1', allow_prerelease=False)
+
+    def test_latest_tag_prerelease_selects_highest_non_draft_version(self):
+        items = [
+            {'tag_name': 'v1.0.9-rc1', 'draft': False, 'prerelease': True},
+            {'tag_name': 'v2.0.0-rc1', 'draft': True, 'prerelease': True},
+            {'tag_name': 'v1.0.9-rc2', 'draft': False, 'prerelease': True},
+            {'tag_name': 'v1.0.8', 'draft': False, 'prerelease': False},
+        ]
+        with patch.object(releases, 'fetch', return_value=json.dumps(items).encode()):
+            self.assertEqual(releases.latest_tag('scalpel_beta'), 'v1.0.9-rc2')
+        items.append({'tag_name': 'v1.0.9', 'draft': False, 'prerelease': False})
+        with patch.object(releases, 'fetch', return_value=json.dumps(items).encode()):
+            self.assertEqual(releases.latest_tag('scalpel_beta'), 'v1.0.9')
 
     def test_offline_cache_requires_pinned_bytes(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -17,9 +17,11 @@ from .optiscaler import configure, validate_preferences
 from .storage import AddonError, Store, atomic, digest, json_bytes, load
 
 DEFAULTS = {'quality': 'Quality', 'watermark': False, 'diagnostics': False,
-            'menu_key': '0xDC', 'auto_scalpel': True, 'steam_root': '', 'account': ''}
+            'menu_key': '0xDC', 'auto_scalpel': True, 'scalpel_channel': 'stable',
+            'steam_root': '', 'account': ''}
 TRADE_URL = 'https://www.pathofexile.com/trade2'
 POB_REDUX_APPIMAGE = 'PoB.Redux.AppImage'
+MONITOR_NAME = re.compile(r'^[A-Za-z0-9._-]+$')
 
 
 class Manager:
@@ -153,9 +155,18 @@ class Manager:
             return {'available': False, 'source': 'managed', 'version': 'reinstall pinned AppImage from Tools'}
         return {'available': True, 'source': 'managed', 'version': pin['tag'], 'path': str(managed)}
 
+    def scalpel_component(self):
+        return 'scalpel_beta' if self.preferences.get('scalpel_channel') == 'beta' else 'scalpel'
+
     def scalpel(self, *, verify_for_launch=False):
-        managed = self.managed_appimage('scalpel', 'Scalpel.AppImage', verify_for_launch=verify_for_launch)
+        component = self.scalpel_component()
+        managed = self.managed_appimage(component, 'Scalpel.AppImage', verify_for_launch=verify_for_launch)
         if managed:
+            if not managed['available']:
+                other = 'scalpel' if component == 'scalpel_beta' else 'scalpel_beta'
+                other_match = self.managed_appimage(other, 'Scalpel.AppImage', verify_for_launch=verify_for_launch)
+                if other_match and other_match['available']:
+                    managed['installed_version'] = other_match['version']
             return managed
         command = shutil.which('scalpel-poe')
         if command:
@@ -166,6 +177,74 @@ class Manager:
                     version = result.stdout.strip().split()[-1]
             return {'available': True, 'source': 'system', 'version': version, 'path': command}
         return {'available': False, 'source': 'none', 'version': ''}
+
+    def display_alignment(self):
+        """Inspect Hyprland monitor origins; non-zero origins break XWayland Scalpel clicks."""
+        empty = {'supported': False, 'aligned': True, 'can_align': False, 'origin': [0, 0], 'monitors': []}
+        hyprctl = shutil.which('hyprctl')
+        if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') or not hyprctl:
+            return empty
+        try:
+            result = subprocess.run([hyprctl, '-j', 'monitors'], capture_output=True, text=True, timeout=5)
+            if result.returncode != 0:
+                return empty
+            raw = json.loads(result.stdout)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return empty
+        if not isinstance(raw, list):
+            return empty
+        active = []
+        for item in raw:
+            if not isinstance(item, dict) or item.get('disabled') is True:
+                continue
+            if item.get('mirrorOf') not in (None, '', 'none'):
+                continue
+            name, x, y = item.get('name'), item.get('x'), item.get('y')
+            if isinstance(name, str) and MONITOR_NAME.fullmatch(name) and type(x) is int and type(y) is int:
+                active.append({'name': name, 'x': x, 'y': y})
+        can_align = bool(shutil.which('omarchy-hyprland-monitor-layout'))
+        if not active:
+            return {'supported': True, 'aligned': True, 'can_align': can_align, 'origin': [0, 0], 'monitors': []}
+        min_x = min(m['x'] for m in active)
+        min_y = min(m['y'] for m in active)
+        dx, dy = -min_x, -min_y
+
+        def move_key(mon):
+            kx = (-mon['x'] if dx > 0 else mon['x']) if dx else mon['x']
+            ky = (-mon['y'] if dy > 0 else mon['y']) if dy else mon['y']
+            return (kx, ky, mon['name']) if dx else (ky, kx, mon['name'])
+
+        monitors = [{
+            'name': m['name'], 'x': m['x'], 'y': m['y'],
+            'target_x': m['x'] + dx, 'target_y': m['y'] + dy,
+        } for m in sorted(active, key=move_key)]
+        return {
+            'supported': True,
+            'aligned': dx == 0 and dy == 0,
+            'can_align': can_align,
+            'origin': [min_x, min_y],
+            'monitors': monitors,
+        }
+
+    def align_displays(self):
+        if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE') or not shutil.which('hyprctl'):
+            raise AddonError('Hyprland is not active; display alignment is only available in a Hyprland session.')
+        alignment = self.display_alignment()
+        if not alignment['supported']:
+            raise AddonError('Could not read active Hyprland monitors from hyprctl.')
+        if alignment['aligned']:
+            return 'Displays are already aligned at (0, 0).'
+        layout_tool = shutil.which('omarchy-hyprland-monitor-layout')
+        if not layout_tool:
+            raise AddonError('omarchy-hyprland-monitor-layout is not installed. Align the leftmost display to 0x0 in Hyprland settings.')
+        command = [layout_tool] + [f"{m['name']}={m['target_x']}x{m['target_y']}" for m in alignment['monitors']]
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True, timeout=15)
+        except (subprocess.SubprocessError, OSError) as exc:
+            raise AddonError('Could not apply the aligned Hyprland monitor layout.') from exc
+        if 'scalpel' in steam.processes():
+            return 'Aligned Hyprland displays to (0, 0). Restart Scalpel so it picks up the new monitor coordinates.'
+        return 'Aligned Hyprland displays to (0, 0) for Scalpel.'
 
     def scalpel_config(self):
         return Path(os.environ.get('XDG_CONFIG_HOME') or self.home / '.config') / 'scalpel/config.json'
@@ -223,6 +302,9 @@ class Manager:
             warnings.append('Only Linux x86_64 is supported for the upstream AppImage.')
         if not checks['hyprland']:
             warnings.append('The bar widget is designed for Omarchy on Hyprland.')
+        display_alignment = self.display_alignment()
+        if display_alignment['supported'] and not display_alignment['aligned']:
+            warnings.append('Hyprland displays have a non-zero origin; clicks inside Scalpel may close the overlay until displays are aligned.')
         state = self.state or {}
         scalpel = dict(self.scalpel(), setup=self.scalpel_setup())
         pob_redux = self.managed_appimage('pob_redux', POB_REDUX_APPIMAGE)
@@ -230,6 +312,7 @@ class Manager:
                   'detail': detail, 'running': steam.processes(), 'game_installed': bool(info and info['installed']),
                   'build': info['build'] if info else '', 'proton': proton, 'mesa': driver, 'configured': bool(self.state), 'can_rollback': self.pinned_optiscaler(load(self.root / 'rollback.json')),
                   'optiscaler': state.get('release', {}).get('tag', ''), 'scalpel': scalpel, 'pob_redux': pob_redux,
+                  'display_alignment': display_alignment,
                   'preferences': self.preferences, 'checks': checks, 'warnings': warnings,
                   'pinned_versions': {name: pin['tag'] for name, pin in releases.PINS.items()},
                   'updates': load(self.root / 'updates.json', {}), 'recovery': (self.root / 'transaction.json').exists()}
@@ -408,6 +491,10 @@ class Manager:
         if any(k in changes for k in ['steam_root', 'account']) and self.state:
             if preferences['steam_root'] != self.preferences['steam_root'] or preferences['account'] != self.preferences['account']:
                 raise AddonError('Restore and uninstall FSR4 before selecting another Steam installation or account.')
+        if set(changes) == {'scalpel_channel'}:
+            self.preferences = preferences
+            atomic(self.preferences_path, json_bytes(preferences))
+            return self.status()
         self.prepare()
         self.preferences = preferences
         if self.state and self.state['mode'] == 'fsr4':
@@ -442,7 +529,7 @@ class Manager:
             raise AddonError('Exit Scalpel before replacing its AppImage.')
         if platform.machine() not in {'x86_64', 'AMD64'}:
             raise AddonError('The upstream Scalpel AppImage supports x86_64 only.')
-        release, archive = releases.download('scalpel', self.root / 'cache')
+        release, archive = releases.download(self.scalpel_component(), self.root / 'cache')
         app = self.root / 'apps/Scalpel.AppImage'
         old = load(self.root / 'scalpel.json')
         if app.exists() and old:

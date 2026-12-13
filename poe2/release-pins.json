@@ -11,6 +11,12 @@
     "size": 117886495,
     "sha256": "8af9216ee2a44403fa31bf5111ec88b339f858ab26432a4f1d0781f5865784e0"
   },
+  "scalpel_beta": {
+    "tag": "v1.0.9-rc2",
+    "name": "Scalpel.AppImage",
+    "size": 117919489,
+    "sha256": "93d909824a5f84a08916ca633553566a32c1d6d6a285a87c75ee7806a0920bb6"
+  },
   "pob_redux": {
     "tag": "v0.9.21",
     "name": "PoB.Redux_0.9.21_amd64.AppImage",

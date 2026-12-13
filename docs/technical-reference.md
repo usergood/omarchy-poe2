@@ -129,6 +129,31 @@ setup in Scalpel. **Open Scalpel** can also bring an already running instance to
 the foreground. Setup completion verifies saved preferences, not live overlay or
 hotkey readiness; test price checking in-game after setup.
 
+### Scalpel release channels and Hyprland display alignment
+
+By default, **Tools → Scalpel** uses the pinned **Stable** release (`scalpel` in
+`poe2/release-pins.json`). You can opt into the verified **Beta** channel
+(`scalpel_beta`, e.g. release candidates published for a new PoE 2 league) from the
+Scalpel card in **Tools** or via the CLI:
+
+```bash
+python3 ~/.config/omarchy/plugins/usergood.poe2/backend.py configure --scalpel-channel beta
+```
+
+Switching channels does not modify game files or require Steam to be closed, and
+pre-release tags sort below their matching stable release (`v1.0.9-rc1 < v1.0.9`) so
+Beta graduates to stable automatically once upstream ships it.
+
+Under Hyprland + XWayland, active displays whose top-left bounding origin is non-zero
+(for example a left monitor at negative X) are normalized to `(0, 0)` by XWayland while
+Scalpel's Hyprland tracker still queries raw Hyprland coordinates, which can cause clicks
+inside the overlay to close it immediately. When `hyprctl -j monitors` reports a non-zero
+origin, the addon surfaces a warning and an **Align displays for Scalpel** action on the
+Play tab's Scalpel card (also available as `backend.py align-displays`). It never rearranges
+monitors automatically; when invoked, it shifts all active, non-mirrored displays by
+`(-min_x, -min_y)` in overlap-safe order via `omarchy-hyprland-monitor-layout` while
+preserving refresh rates, scaling and VRR. Restart Scalpel if it was already running.
+
 ## Other Steam libraries and accounts
 
 Library paths are read from Steam's `libraryfolders.vdf`; no user or mount path is
@@ -237,7 +262,7 @@ change, including a popup text role that differs from desktop text.
 
 ## Releases
 
-The [tool release pins](../poe2/release-pins.json) record the exact upstream tag, asset filename, size in bytes and SHA-256 for each managed download. Install and reinstall use these pins even after an upstream check. A replaced asset fails verification. Before launching a managed Scalpel or PoB Redux AppImage, the plugin hashes its bytes against the current pin. If an older installation differs, reinstall the AppImage from Tools. FSR4 launch, repair and rollback require a saved release staged from the pinned archive. When a plugin update changes that pin, install the matching FSR4 release from Tools or restore Original.
+The [tool release pins](../poe2/release-pins.json) record the exact upstream tag, asset filename, size in bytes and SHA-256 for each managed download (including the opt-in `scalpel_beta` pre-release channel). Install and reinstall use these pins even after an upstream check. A replaced asset fails verification. Before launching a managed Scalpel or PoB Redux AppImage, the plugin hashes its bytes against the active channel's pin. If an older installation differs, reinstall the AppImage from Tools. FSR4 launch, repair and rollback require a saved release staged from the pinned archive. When a plugin update changes that pin, install the matching FSR4 release from Tools or restore Original.
 
 A T3 Code scheduled task checks the pinned tools' upstreams every 12 hours and reports the
 result in its thread. It dispatches the Dependency release workflow when a newer
