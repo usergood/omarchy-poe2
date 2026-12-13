@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+
+- Detect non-zero Hyprland display origins that break XWayland Scalpel clicks and offer a one-click **Align displays for Scalpel** action (and `backend.py align-displays` CLI command) using `omarchy-hyprland-monitor-layout` in overlap-safe order.
+- Add an opt-in **Stable / Beta** Scalpel release channel in **Tools** (and `configure --scalpel-channel beta`) with a verified `scalpel_beta` pin ([v1.0.9-rc2](https://github.com/scalpelpoe/scalpel/releases/tag/v1.0.9-rc2)) and pre-release tag ordering that graduates automatically to stable once published.
+
 ## 1.3.28
 
 - Update PoB Redux from v0.9.18 to [v0.9.21](https://github.com/pobredux/pob-redux/releases/tag/v0.9.21).

@@ -61,3 +61,5 @@ def validate_preferences(preferences):
     for key in ['watermark', 'diagnostics', 'auto_scalpel']:
         if type(preferences.get(key)) is not bool:
             raise AddonError('Invalid boolean preference: ' + key)
+    if preferences.get('scalpel_channel', 'stable') not in {'stable', 'beta'}:
+        raise AddonError('Choose stable or beta for the Scalpel release channel.')

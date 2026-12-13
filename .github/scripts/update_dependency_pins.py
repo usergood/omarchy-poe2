@@ -18,24 +18,18 @@ from poe2.storage import digest
 ASSET_NAMES = {
     'optiscaler': re.compile(r'OptiScaler[_-][A-Za-z0-9._-]+\.7z', re.IGNORECASE | re.ASCII),
     'scalpel': re.compile(r'Scalpel\.AppImage'),
+    'scalpel_beta': re.compile(r'Scalpel\.AppImage'),
     'pob_redux': re.compile(r'PoB\.Redux_\d+\.\d+\.\d+[a-z]?_amd64\.AppImage', re.ASCII),
 }
-DISPLAY_NAMES = {'optiscaler': 'OptiScaler', 'scalpel': 'Scalpel', 'pob_redux': 'PoB Redux'}
+DISPLAY_NAMES = {'optiscaler': 'OptiScaler', 'scalpel': 'Scalpel', 'scalpel_beta': 'Scalpel Beta',
+                 'pob_redux': 'PoB Redux'}
 
 
-def version_key(tag):
-    if not releases.STABLE_TAG.fullmatch(tag):
-        raise ValueError(f'Unrecognized stable tag: {tag!r}')
-    major, minor, patch = tag.removeprefix('v').split('.')
-    suffix = ''
-    if patch[-1].isalpha():
-        patch, suffix = patch[:-1], patch[-1]
-    return int(major), int(minor), int(patch), suffix
+def version_key(tag, *, allow_prerelease=False):
+    return releases.version_key(tag, allow_prerelease=allow_prerelease)
 
 
-def new_pin(component, current):
-    repo = releases.REPOS[component]
-    endpoint = f'repos/{repo}/releases/latest'
+def fetch_json(endpoint):
     limit = 2 * 1024 * 1024
     if os.environ.get('GH_TOKEN'):
         data = subprocess.check_output(['gh', 'api', '--hostname', 'github.com', endpoint])
@@ -43,11 +37,31 @@ def new_pin(component, current):
             raise ValueError('Release metadata exceeds the allowed size.')
     else:
         data = releases.fetch(f'https://api.github.com/{endpoint}', limit)
-    upstream = json.loads(data)
-    tag = upstream['tag_name']
-    if upstream['draft'] or upstream['prerelease']:
-        raise ValueError(f'{repo} did not return a published stable release.')
-    if version_key(tag) <= version_key(current['tag']):
+    return json.loads(data)
+
+
+def new_pin(component, current):
+    repo = releases.REPOS[component]
+    allow_prerelease = component in releases.PRERELEASE_COMPONENTS
+    if allow_prerelease:
+        items = fetch_json(f'repos/{repo}/releases?per_page=20')
+        if not isinstance(items, list):
+            raise ValueError(f'{repo} did not return a release list.')
+        candidates = [
+            item for item in items
+            if isinstance(item, dict) and not item.get('draft')
+            and isinstance(item.get('tag_name'), str) and releases.RELEASE_TAG.fullmatch(item['tag_name'])
+        ]
+        if not candidates:
+            raise ValueError(f'{repo} did not return a published release.')
+        upstream = max(candidates, key=lambda item: version_key(item['tag_name'], allow_prerelease=True))
+        tag = upstream['tag_name']
+    else:
+        upstream = fetch_json(f'repos/{repo}/releases/latest')
+        tag = upstream['tag_name']
+        if upstream['draft'] or upstream['prerelease']:
+            raise ValueError(f'{repo} did not return a published stable release.')
+    if version_key(tag, allow_prerelease=allow_prerelease) <= version_key(current['tag'], allow_prerelease=allow_prerelease):
         return None
 
     assets = [asset for asset in upstream['assets'] if ASSET_NAMES[component].fullmatch(asset['name'])]

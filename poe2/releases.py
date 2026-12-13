@@ -13,10 +13,25 @@ import urllib.request
 from .storage import AddonError, digest
 
 REPOS = {'optiscaler': 'optiscaler/OptiScaler', 'scalpel': 'scalpelpoe/scalpel',
-         'pob_redux': 'pobredux/pob-redux'}
+         'scalpel_beta': 'scalpelpoe/scalpel', 'pob_redux': 'pobredux/pob-redux'}
+PRERELEASE_COMPONENTS = frozenset({'scalpel_beta'})
 PINS = json.loads(Path(__file__).with_name('release-pins.json').read_text())
 STABLE_TAG = re.compile(r'v?\d+\.\d+\.\d+[a-z]?')
+RELEASE_TAG = re.compile(r'v?(\d+)\.(\d+)\.(\d+)([a-z]?)(?:-(alpha|beta|rc)\.?(\d+)?)?')
+PRERELEASE_ORDER = {'alpha': 0, 'beta': 1, 'rc': 2}
 MAX_DOWNLOAD = 350 * 1024 * 1024
+
+
+def version_key(tag, *, allow_prerelease=False):
+    if not isinstance(tag, str):
+        raise ValueError(f'Unrecognized release tag: {tag!r}')
+    pattern = RELEASE_TAG if allow_prerelease else STABLE_TAG
+    if not pattern.fullmatch(tag):
+        kind = 'release' if allow_prerelease else 'stable'
+        raise ValueError(f'Unrecognized {kind} tag: {tag!r}')
+    major, minor, patch, suffix, stage, number = RELEASE_TAG.fullmatch(tag).groups()
+    pre = (1, 0, 0) if stage is None else (0, PRERELEASE_ORDER[stage], int(number) if number is not None else 0)
+    return (int(major), int(minor), int(patch), suffix, pre)
 
 
 def validate_url(url, repo=None):
@@ -63,6 +78,18 @@ def fetch(url, limit, destination=None):
 def latest_tag(component):
     """Informational only. Upstream metadata never selects an installable asset."""
     repo = REPOS[component]
+    if component in PRERELEASE_COMPONENTS:
+        items = json.loads(fetch('https://api.github.com/repos/' + repo + '/releases?per_page=20', 2 * 1024 * 1024))
+        if not isinstance(items, list):
+            raise AddonError('Upstream did not return a recognized release list.')
+        tags = [
+            item['tag_name'] for item in items
+            if isinstance(item, dict) and not item.get('draft')
+            and isinstance(item.get('tag_name'), str) and RELEASE_TAG.fullmatch(item['tag_name'])
+        ]
+        if not tags:
+            raise AddonError('Upstream did not return a recognized release.')
+        return max(tags, key=lambda tag: version_key(tag, allow_prerelease=True))
     data = json.loads(fetch('https://api.github.com/repos/' + repo + '/releases/latest', 2 * 1024 * 1024))
     tag = data.get('tag_name')
     if data.get('draft') or data.get('prerelease') or not isinstance(tag, str) or not STABLE_TAG.fullmatch(tag):
@@ -73,7 +100,8 @@ def latest_tag(component):
 def download(component, cache):
     pin = PINS[component]
     repo = REPOS[component]
-    if (not STABLE_TAG.fullmatch(pin['tag']) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', pin['name'])
+    tag_pattern = RELEASE_TAG if component in PRERELEASE_COMPONENTS else STABLE_TAG
+    if (not tag_pattern.fullmatch(pin['tag']) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', pin['name'])
             or not re.fullmatch(r'[0-9a-f]{64}', pin['sha256']) or not 1024 < pin['size'] <= MAX_DOWNLOAD):
         raise AddonError('The bundled release pin is invalid. Update the plugin before installing tools.')
     url = f"https://github.com/{repo}/releases/download/{pin['tag']}/{pin['name']}"

@@ -48,37 +48,46 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'stable'):
             release.metadata(self.root)
 
-    def upstream(self, tag, component):
+    def upstream(self, tag, component, *, prerelease=False, draft=False):
         repo = updater.releases.REPOS[component]
         name = (f'PoB.Redux_{tag.removeprefix("v")}_amd64.AppImage' if component == 'pob_redux'
                 else updater.releases.PINS[component]['name'])
         url = f'https://github.com/{repo}/releases/download/{tag}/{name}'
-        payload = component.encode() * 1024
+        payload = (component + tag).encode() * 1024
         assets = [{'name': name, 'size': len(payload), 'state': 'uploaded',
                    'digest': 'sha256:' + updater.digest(payload), 'browser_download_url': url}]
         if component == 'pob_redux':
             assets.append({'name': name.replace('amd64', 'aarch64')})
         return {
-            'tag_name': tag, 'draft': False, 'prerelease': False, 'assets': assets,
+            'tag_name': tag, 'draft': draft, 'prerelease': prerelease, 'assets': assets,
         }, payload
 
-    def run_update(self, optiscaler, scalpel, pob_redux=None):
+    def run_update(self, optiscaler, scalpel, pob_redux=None, scalpel_beta=None):
         pins = self.root / 'poe2/release-pins.json'
         pins.write_text(json.dumps(updater.releases.PINS))
         if pob_redux is None:
             pob_redux = self.upstream(updater.releases.PINS['pob_redux']['tag'], 'pob_redux')
-        responses = {updater.releases.REPOS['optiscaler']: optiscaler,
-                     updater.releases.REPOS['scalpel']: scalpel,
-                     updater.releases.REPOS['pob_redux']: pob_redux}
+        if scalpel_beta is None:
+            scalpel_beta = [self.upstream(updater.releases.PINS['scalpel_beta']['tag'], 'scalpel_beta', prerelease=True)]
+        elif not isinstance(scalpel_beta, list):
+            scalpel_beta = [scalpel_beta]
+        latest_responses = {updater.releases.REPOS['optiscaler']: optiscaler,
+                            updater.releases.REPOS['scalpel']: scalpel,
+                            updater.releases.REPOS['pob_redux']: pob_redux}
+        downloads = {metadata['assets'][0]['browser_download_url']: (metadata, payload)
+                     for metadata, payload in [*latest_responses.values(), *scalpel_beta]}
 
         def fetch(url, limit, destination=None):
-            for repo, (metadata, payload) in responses.items():
+            if url == f"https://api.github.com/repos/{updater.releases.REPOS['scalpel_beta']}/releases?per_page=20":
+                return json.dumps([metadata for metadata, _ in scalpel_beta]).encode()
+            for repo, (metadata, _) in latest_responses.items():
                 if url == f'https://api.github.com/repos/{repo}/releases/latest':
                     return json.dumps(metadata).encode()
-                if url == metadata['assets'][0]['browser_download_url']:
-                    self.assertEqual(limit, metadata['assets'][0]['size'])
-                    destination.write_bytes(payload)
-                    return len(payload)
+            if url in downloads:
+                metadata, payload = downloads[url]
+                self.assertEqual(limit, metadata['assets'][0]['size'])
+                destination.write_bytes(payload)
+                return len(payload)
             self.fail(f'Unexpected download: {url}')
 
         with patch.object(updater.releases, 'fetch', side_effect=fetch) as network:
@@ -90,7 +99,7 @@ class ReleaseTests(unittest.TestCase):
         changed, pins, requests = self.run_update(self.upstream(current, 'optiscaler'),
                                                   self.upstream('v0.0.1', 'scalpel'))
         self.assertFalse(changed)
-        self.assertEqual(requests, 3)
+        self.assertEqual(requests, 4)
         self.assertEqual(pins, updater.releases.PINS)
         self.assertEqual(release.metadata(self.root)[0], 'v1.1.0')
 
@@ -117,17 +126,33 @@ class ReleaseTests(unittest.TestCase):
     def test_three_upstream_updates_create_one_patch_version(self):
         optiscaler = self.upstream('v99.1.0', 'optiscaler')
         scalpel = self.upstream('v99.2.0', 'scalpel')
+        scalpel_beta = self.upstream('v99.3.0-rc1', 'scalpel_beta', prerelease=True)
         pob_redux = self.upstream('v99.3.0', 'pob_redux')
-        changed, pins, requests = self.run_update(optiscaler, scalpel, pob_redux)
+        changed, pins, requests = self.run_update(optiscaler, scalpel, pob_redux, scalpel_beta)
         self.assertTrue(changed)
-        self.assertEqual(requests, 6)
+        self.assertEqual(requests, 8)
         tag, notes = release.metadata(self.root)
         self.assertEqual(tag, 'v1.1.1')
         for component, (metadata, payload) in [('optiscaler', optiscaler), ('scalpel', scalpel),
-                                                ('pob_redux', pob_redux)]:
+                                                ('scalpel_beta', scalpel_beta), ('pob_redux', pob_redux)]:
             self.assertEqual(pins[component], {'tag': metadata['tag_name'], 'size': len(payload),
                                                'name': metadata['assets'][0]['name'], 'sha256': updater.digest(payload)})
             self.assertIn(metadata['tag_name'], notes)
+
+    def test_scalpel_beta_tracks_rc_and_graduates_to_stable_while_ignoring_drafts(self):
+        current_opti = self.upstream(updater.releases.PINS['optiscaler']['tag'], 'optiscaler')
+        current_scalpel = self.upstream(updater.releases.PINS['scalpel']['tag'], 'scalpel')
+        draft_beta = self.upstream('v100.0.0-rc1', 'scalpel_beta', prerelease=True, draft=True)
+        rc2 = self.upstream('v99.0.0-rc2', 'scalpel_beta', prerelease=True)
+        stable_99 = self.upstream('v99.0.0', 'scalpel_beta', prerelease=False)
+
+        changed, pins, _ = self.run_update(current_opti, current_scalpel, scalpel_beta=[draft_beta, rc2])
+        self.assertTrue(changed)
+        self.assertEqual(pins['scalpel_beta']['tag'], 'v99.0.0-rc2')
+
+        changed, pins, _ = self.run_update(current_opti, current_scalpel, scalpel_beta=[rc2, stable_99])
+        self.assertTrue(changed)
+        self.assertEqual(pins['scalpel_beta']['tag'], 'v99.0.0')
 
     def test_failed_asset_verification_leaves_pins_and_version_intact(self):
         optiscaler = self.upstream('v99.1.0', 'optiscaler')
