@@ -6,21 +6,21 @@
     "sha256": "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"
   },
   "scalpel": {
-    "tag": "v1.0.8",
+    "tag": "v1.0.9",
     "name": "Scalpel.AppImage",
-    "size": 117886495,
-    "sha256": "8af9216ee2a44403fa31bf5111ec88b339f858ab26432a4f1d0781f5865784e0"
+    "size": 117919478,
+    "sha256": "d6c5ee0d8d89517a4ff86ca9cb8287708b0785d9da25b9e2d93a3269cb0c1744"
   },
   "scalpel_beta": {
-    "tag": "v1.0.9-rc3",
+    "tag": "v1.1.0-rc1",
     "name": "Scalpel.AppImage",
-    "size": 117919192,
-    "sha256": "a562ebe9b330cbe02ddc6b4862f8e4409f0b092b301443f94adaccd47ec49875"
+    "size": 117923646,
+    "sha256": "387a3a50609424d690d0eb3fc0972d1b9f483f722fe59ec4e83b43c88e90cdff"
   },
   "pob_redux": {
-    "tag": "v0.9.24",
-    "name": "PoB.Redux_0.9.24_amd64.AppImage",
-    "size": 163256824,
-    "sha256": "03563e1b85f36ce8d4f568919bf556a090d75d7c2c55b30fae76374531199a24"
+    "tag": "v0.9.29",
+    "name": "PoB.Redux_0.9.29_amd64.AppImage",
+    "size": 163293688,
+    "sha256": "2c7214664c9297005bbe2324eceeb7bc9d2d8a6d126a2be19e51fa2b59b24ecb"
   }
 }
