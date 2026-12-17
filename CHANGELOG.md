@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.5
+
+- Update PoB Redux from v0.9.31 to [v0.9.32](https://github.com/pobredux/pob-redux/releases/tag/v0.9.32).
+
 ## 1.4.4
 
 - Update PoB Redux from v0.9.30 to [v0.9.31](https://github.com/pobredux/pob-redux/releases/tag/v0.9.31).
