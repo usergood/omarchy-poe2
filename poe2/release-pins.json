@@ -12,15 +12,15 @@
     "sha256": "d6c5ee0d8d89517a4ff86ca9cb8287708b0785d9da25b9e2d93a3269cb0c1744"
   },
   "scalpel_beta": {
-    "tag": "v1.1.0-rc2",
+    "tag": "v1.1.0-rc3",
     "name": "Scalpel.AppImage",
-    "size": 117923332,
-    "sha256": "16be9a6603827178bd27c61e4f02c20d842a623fe9b88b84915c1f66419f115f"
+    "size": 118091642,
+    "sha256": "7d4714f4ecc03dadf98e47561f5ea51e969d81cbc8aa4293dc8d49d3916aa6d1"
   },
   "pob_redux": {
-    "tag": "v0.9.37",
-    "name": "PoB.Redux_0.9.37_amd64.AppImage",
-    "size": 165288440,
-    "sha256": "25589c877aaca25282074e7f72e44c4e2bea8156f36a971e3857c63b04523bbf"
+    "tag": "v0.9.38",
+    "name": "PoB.Redux_0.9.38_amd64.AppImage",
+    "size": 165353976,
+    "sha256": "5dbfb8bcd24d40ccc429b5e1b3ded872788cfd58b85f8190769bb64cdff6752c"
   }
 }
