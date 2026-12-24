@@ -18,9 +18,9 @@
     "sha256": "6063f3eb9bd3738e89c0182735dbd2b00efab6e8907416828eae6197bb679b78"
   },
   "pob_redux": {
-    "tag": "v0.9.58",
-    "name": "PoB.Redux_0.9.58_amd64.AppImage",
-    "size": 165927416,
-    "sha256": "7dcc032407d33e0beebb6e63bb151421d0b838302604ba75061d54192f1b83e7"
+    "tag": "v0.9.61",
+    "name": "PoB.Redux_0.9.61_amd64.AppImage",
+    "size": 166005240,
+    "sha256": "cdc2c112f89a61722df1c1cc27539e47a05171c57a9456d2469678176049dc4f"
   }
 }
