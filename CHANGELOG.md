@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.18
+
+- Update Scalpel Beta from v1.1.0 to [v1.1.1-rc1](https://github.com/scalpelpoe/scalpel/releases/tag/v1.1.1-rc1).
+- Update PoB Redux from v0.9.64 to [v0.9.68](https://github.com/pobredux/pob-redux/releases/tag/v0.9.68).
+
 ## 1.4.17
 
 - Update PoB Redux from v0.9.61 to [v0.9.64](https://github.com/pobredux/pob-redux/releases/tag/v0.9.64).
